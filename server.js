@@ -9,6 +9,15 @@ const express = require('express');
 const session = require('express-session');
 const path = require('path');
 const db = require('./src/database');
+
+// Prevent process crash from stray async errors (Render safety)
+process.on('unhandledRejection', (reason) => {
+  console.error('[UNHANDLED_REJECTION]', reason && reason.stack ? reason.stack : reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT_EXCEPTION]', err && err.stack ? err.stack : err);
+});
+
 const managerBot = require('./src/managerBot');
 const linkBot = require('./src/linkBot');
 const directUnlockBot = require('./src/directUnlockBot');

@@ -5,6 +5,7 @@
  */
 
 const { Telegraf } = require('telegraf');
+const { launchWithRetry } = require('./botLauncher');
 const db = require('./database');
 
 const TOKEN = process.env.MANAGER_BOT_TOKEN;
@@ -341,7 +342,7 @@ function start() {
   if (started) return true;
   try {
     bot = buildBot();
-    bot.launch();
+    launchWithRetry(bot, 'managerBot');
     started = true;
     console.log('[managerBot] ✅ Started. LINK_BOT_USERNAME=' + LINK_BOT_USERNAME);
     return true;

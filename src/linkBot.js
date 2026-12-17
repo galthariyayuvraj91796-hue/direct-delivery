@@ -4,6 +4,7 @@
  */
 
 const { Telegraf, Markup } = require('telegraf');
+const { launchWithRetry } = require('./botLauncher');
 const db = require('./database');
 
 const TOKEN = process.env.LINK_BOT_TOKEN;
@@ -169,7 +170,7 @@ function start() {
   if (started) return true;
   try {
     bot = buildBot();
-    bot.launch();
+    launchWithRetry(bot, 'linkBot');
     started = true;
     console.log('[linkBot] ✅ Started. UNLOCK_BOT=' + UNLOCK_BOT_USERNAME);
     return true;

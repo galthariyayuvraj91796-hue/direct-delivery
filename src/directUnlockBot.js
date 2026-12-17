@@ -4,6 +4,7 @@
  */
 
 const { Telegraf, Markup } = require('telegraf');
+const { launchWithRetry } = require('./botLauncher');
 const db = require('./database');
 
 const TOKEN = process.env.DIRECTUNLOCK_BOT_TOKEN;
@@ -72,7 +73,7 @@ function start() {
   if (started) return true;
   try {
     bot = buildBot();
-    bot.launch();
+    launchWithRetry(bot, 'directUnlockBot');
     started = true;
     console.log('[directUnlockBot] ✅ Started. WEB_URL=' + WEB_URL);
     return true;
