@@ -1,0 +1,128 @@
+/**
+ * DirectDelivery + DirectUnlock — Main Server
+ * Phase 3: Main Admin Bot integrated
+ */
+
+require('dotenv').config();
+
+const express = require('express');
+const session = require('express-session');
+const path = require('path');
+const db = require('./src/database');
+const managerBot = require('./src/managerBot');
+const linkBot = require('./src/linkBot');
+const directUnlockBot = require('./src/directUnlockBot');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+// ---- Trust proxy (Render) ----
+app.set('trust proxy', 1);
+
+// ---- Body parsers ----
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+// ---- Session ----
+app.use(session({
+  name: 'dd.sid',
+  secret: process.env.SESSION_SECRET || 'dev-only-insecure-secret-change-me',
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  }
+}));
+
+// ---- Request logger ----
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on('finish', () => {
+    console.log(`[HTTP] ${req.method} ${req.originalUrl} → ${res.statusCode} (${Date.now() - start}ms)`);
+  });
+  next();
+});
+
+// ---- Static ----
+app.use(express.static(path.join(__dirname, 'public')));
+
+// ---- Routes ----
+app.get('/', (req, res) => {
+  res.json({
+    success: true,
+    service: 'DirectDelivery',
+    version: '1.0.0',
+    phase: 'Phase 3 — Admin Bot',
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/api/health', (req, res) => {
+  const d = db.getDB();
+  res.json({
+    success: true,
+    status: 'ok',
+    uptime: process.uptime(),
+    bots: {
+      manager: managerBot.isEnabled()
+    },
+    collections: {
+      products: d.products.length,
+      publishers: d.publishers.length,
+      shortLinks: d.shortLinks.length,
+      unlockSessions: d.unlockSessions.length
+    }
+  });
+});
+
+
+// ---- Miniapp product API ----
+app.get('/api/miniapp/products/:id', (req, res) => {
+  const p = db.findOne('products', x => x.id === req.params.id);
+  if (!p) return res.status(404).json({ success: false, error: 'Product not found' });
+  res.json({ success: true, product: { id: p.id, name: p.name, description: p.description, fileType: p.fileType } });
+});
+
+app.get('/miniapp', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'miniapp.html'));
+});
+
+// ---- 404 ----
+app.use((req, res) => {
+  res.status(404).json({ success: false, error: 'Not found', path: req.originalUrl });
+});
+
+// ---- Error handler ----
+app.use((err, req, res, next) => {
+  console.error('[ERROR]', err.stack || err.message);
+  if (res.headersSent) return next(err);
+  res.status(err.status || 500).json({
+    success: false,
+    error: process.env.NODE_ENV === 'production' ? 'Internal server error' : err.message
+  });
+});
+
+// ---- Start ----
+app.listen(PORT, () => {
+  console.log('=================================================');
+  console.log('  DirectDelivery server started');
+  console.log('  URL:  http://localhost:' + PORT);
+  console.log('  Env:  ' + (process.env.NODE_ENV || 'development'));
+  console.log('=================================================');
+
+  // Start bots (graceful if tokens missing)
+  managerBot.start();
+  linkBot.start();
+  directUnlockBot.start();
+});
+
+// ---- Graceful shutdown ----
+process.on('SIGINT', () => {
+  console.log('\n[SHUTDOWN] Stopping bots + saving database...');
+  try { managerBot.stop(); linkBot.stop(); directUnlockBot.stop(); } catch (e) {}
+  try { db.save(); } catch (e) {}
+  process.exit(0);
+});

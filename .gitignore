@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Environment secrets — NEVER commit
+.env
+.env.local
+.env.*.local
+
+# Runtime data
+data/*.json
+data/*.log
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Backups
+*.backup
+backup/
+.env.old

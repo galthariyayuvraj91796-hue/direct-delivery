@@ -1,0 +1,22 @@
+{
+  "name": "directdelivery",
+  "version": "1.0.0",
+  "description": "DirectDelivery + DirectUnlock - Telegram file delivery and link monetization platform",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node --check server.js"
+  },
+  "keywords": ["telegram", "bot", "file-delivery", "monetization"],
+  "author": "Owner",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "telegraf": "^4.16.3",
+    "dotenv": "^16.4.7",
+    "bcryptjs": "^2.4.3",
+    "express-session": "^1.18.1",
+    "multer": "^1.4.5-lts.1"
+  }
+}
