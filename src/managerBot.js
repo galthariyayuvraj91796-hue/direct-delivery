@@ -153,11 +153,61 @@ function buildBot() {
     return ctx.reply(removed ? '✅ Removed: ' + args[0] : '❌ Not found');
   });
 
+  b.command('addchannel', ownerOnly, (ctx) => {
+    wizardState.set(ctx.from.id, { step: 'addchannel', data: {} });
+    return ctx.reply(
+      '📡 <b>Add Required-Join Channel</b>\n\n' +
+      'Send channel ID (e.g. -1001234567890) or @username.\n\n' +
+      '⚠️ Make sure Link Bot / File Bot is ADMIN in that channel\n' +
+      '   (needed to verify membership).\n\n' +
+      '/cancel to abort.',
+      { parse_mode: 'HTML' }
+    );
+  });
+
+  // Channel type selection callback
+  b.action(/^chtype_(.+)$/, ownerOnly, async (ctx) => {
+    const type = ctx.match[1]; // link | file | both
+    const state = wizardState.get(ctx.from.id);
+    if (!state || state.step !== 'addchannel_type') {
+      return ctx.answerCbQuery('Not in wizard');
+    }
+    try {
+      const { chat, chatId, title, username } = state.data;
+      const exists = db.getCollection('channels').find(x => String(x.chatId) === String(chatId) && x.type === type);
+      if (exists) {
+        await ctx.answerCbQuery();
+        wizardState.delete(ctx.from.id);
+        return ctx.editMessageText('⚠️ This channel already added for that type.');
+      }
+      db.insert('channels', {
+        id: 'ch_' + Date.now(),
+        chatId,
+        title,
+        username: username || null,
+        type,
+        addedBy: ctx.from.id,
+        addedAt: new Date().toISOString()
+      });
+      await ctx.answerCbQuery();
+      wizardState.delete(ctx.from.id);
+      const typeLabel = type === 'link' ? 'Link Bot' : type === 'file' ? 'File Bot' : 'Both (Link + File)';
+      return ctx.editMessageText(
+        '✅ Channel added!\n\n' +
+        'Title: ' + title + '\n' +
+        'ID: ' + chatId + '\n' +
+        'Used in: ' + typeLabel
+      );
+    } catch (err) {
+      return ctx.answerCbQuery('Error: ' + err.message);
+    }
+  });
+
   b.command('listchannels', ownerOnly, (ctx) => {
     const d = db.getDB();
     if (!d.channels.length) return ctx.reply('📡 No required-join channels yet.');
     const list = d.channels.map((c, i) =>
-      (i + 1) + '. ' + escapeHtml(c.title || 'Untitled') + ' — <code>' + c.chatId + '</code>'
+      (i + 1) + '. ' + escapeHtml(c.title || 'Untitled') + ' — <code>' + c.chatId + '</code> [' + (c.type || 'link') + ']'
     ).join('\n');
     return ctx.reply('📡 <b>Required-Join Channels</b>\n\n' + list, { parse_mode: 'HTML' });
   });
@@ -276,6 +326,35 @@ function buildBot() {
       state.data.description = text;
       state.step = 'file';
       return ctx.reply('✅ Description saved.\n\nStep 3/4: Send <b>FILE</b> (document or video).', { parse_mode: 'HTML' });
+    }
+
+    if (state.step === 'addchannel') {
+      const chatId = text.trim();
+      try {
+        const chat = await ctx.telegram.getChat(chatId);
+        state.data.chat = chat;
+        state.data.chatId = chat.id;
+        state.data.title = chat.title || chat.username || String(chat.id);
+        state.data.username = chat.username || null;
+        state.step = 'addchannel_type';
+        return ctx.reply(
+          'Channel found: <b>' + state.data.title + '</b>\n' +
+          'ID: <code>' + state.data.chatId + '</code>\n\n' +
+          'Where should this channel be required?',
+          {
+            parse_mode: 'HTML',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '🔗 Link Bot', callback_data: 'chtype_link' }],
+                [{ text: '📁 File Bot', callback_data: 'chtype_file' }],
+                [{ text: '🔗📁 Both (Link + File)', callback_data: 'chtype_both' }]
+              ]
+            }
+          }
+        );
+      } catch (err) {
+        return ctx.reply('❌ Failed: ' + err.message + '\n\nCheck ID and bot admin access.');
+      }
     }
 
     if (state.step === 'addshowcase') {

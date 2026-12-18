@@ -37,7 +37,7 @@ function buildBot() {
     userSessions.set(ctx.from.id, { productId: product.id, productName: product.name });
 
     // Check channel membership
-    const requiredChannels = db.getCollection('channels').filter(c => c.type === 'link');
+    const requiredChannels = db.getCollection('channels').filter(c => c.type === 'link' || c.type === 'both');
     if (requiredChannels.length === 0) {
       // No channels required — go straight to Mini App
       return sendMiniAppButton(ctx, product);
