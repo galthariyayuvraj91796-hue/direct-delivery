@@ -21,6 +21,7 @@ process.on('uncaughtException', (err) => {
 const managerBot = require('./src/managerBot');
 const linkBot = require('./src/linkBot');
 const directUnlockBot = require('./src/directUnlockBot');
+const fileBot = require('./src/fileBot');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -100,6 +101,62 @@ app.get('/miniapp', (req, res) => {
 });
 
 // ---- 404 ----
+
+// ---- Mini App: session state ----
+app.get('/api/miniapp/session/:id', (req, res) => {
+  const s = db.findOne('unlockSessions', x => x.id === req.params.id);
+  if (!s) return res.status(404).json({ success: false, error: 'Session not found' });
+  res.json({
+    success: true,
+    session: {
+      id: s.id,
+      productId: s.productId,
+      adsCompleted: s.adsCompleted || 0,
+      adsTotal: s.adsTotal || 5,
+      status: s.status || 'pending'
+    }
+  });
+});
+
+// ---- Mini App: ad complete ----
+app.post('/api/miniapp/ads/complete', (req, res) => {
+  try {
+    const { sessionId } = req.body || {};
+    if (!sessionId) return res.status(400).json({ success: false, error: 'Missing sessionId' });
+    const s = db.findOne('unlockSessions', x => x.id === sessionId);
+    if (!s) return res.status(404).json({ success: false, error: 'Session not found' });
+    if (s.status === 'completed') return res.json({ success: true, adsCompleted: s.adsCompleted, adsTotal: s.adsTotal });
+
+    s.adsCompleted = Math.min((s.adsCompleted || 0) + 1, s.adsTotal || 5);
+    db.save();
+    res.json({ success: true, adsCompleted: s.adsCompleted, adsTotal: s.adsTotal });
+  } catch (err) {
+    console.error('[ads/complete] error:', err.message);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// ---- Mini App: finalize unlock ----
+app.post('/api/miniapp/finalize', (req, res) => {
+  try {
+    const { sessionId } = req.body || {};
+    if (!sessionId) return res.status(400).json({ success: false, error: 'Missing sessionId' });
+    const s = db.findOne('unlockSessions', x => x.id === sessionId);
+    if (!s) return res.status(404).json({ success: false, error: 'Session not found' });
+    if ((s.adsCompleted || 0) < (s.adsTotal || 5)) {
+      return res.status(400).json({ success: false, error: 'Complete all 5 ads first' });
+    }
+    s.status = 'completed';
+    s.completedAt = new Date().toISOString();
+    db.save();
+    const fileBot = process.env.FILE_BOT_USERNAME || 'DirectDeliveryFileBot';
+    res.json({ success: true, fileBotUrl: 'https://t.me/' + fileBot + '?start=' + encodeURIComponent(s.productId) });
+  } catch (err) {
+    console.error('[finalize] error:', err.message);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
 app.use((req, res) => {
   res.status(404).json({ success: false, error: 'Not found', path: req.originalUrl });
 });
@@ -126,12 +183,13 @@ app.listen(PORT, () => {
   managerBot.start();
   linkBot.start();
   directUnlockBot.start();
+  fileBot.start();
 });
 
 // ---- Graceful shutdown ----
 process.on('SIGINT', () => {
   console.log('\n[SHUTDOWN] Stopping bots + saving database...');
-  try { managerBot.stop(); linkBot.stop(); directUnlockBot.stop(); } catch (e) {}
+  try { managerBot.stop(); linkBot.stop(); directUnlockBot.stop(); fileBot.stop(); } catch (e) {}
   try { db.save(); } catch (e) {}
   process.exit(0);
 });

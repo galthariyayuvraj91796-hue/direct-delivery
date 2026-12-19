@@ -4,95 +4,32 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>DirectUnlock</title>
-  <!-- Telegram WebApp SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <!-- Monetag Rewarded Interstitial SDK -->
-  <!-- Replace XXXX with your Zone ID -->
-  <script src="https://domain.com/vignette.min.js" data-zone="XXXX" data-sdk="show_XXXX"></script>
+  <!-- Monetag SDK — replace XXXX with your Zone ID (both places) -->
+  <script src="https://libtl.com/sdk.js" data-zone="XXXX" data-sdk="show_XXXX"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #0f0f1a;
-      color: #fff;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
+      background: #0f0f1a; color: #fff; min-height: 100vh;
+      display: flex; align-items: center; justify-content: center; padding: 20px;
     }
     .container {
-      max-width: 420px;
-      width: 100%;
-      background: #1a1a2e;
-      border-radius: 16px;
-      padding: 24px;
+      max-width: 420px; width: 100%;
+      background: #1a1a2e; border-radius: 16px; padding: 24px;
       box-shadow: 0 8px 32px rgba(0,0,0,0.4);
     }
-    .header {
-      text-align: center;
-      margin-bottom: 20px;
-    }
-    .header h1 {
-      font-size: 22px;
-      margin-bottom: 6px;
-    }
-    .header p {
-      color: #888;
-      font-size: 14px;
-    }
-    .progress {
-      width: 100%;
-      height: 8px;
-      background: #2a2a40;
-      border-radius: 4px;
-      overflow: hidden;
-      margin: 16px 0;
-    }
-    .progress-fill {
-      height: 100%;
-      background: linear-gradient(90deg, #7b61ff, #a855f7);
-      border-radius: 4px;
-      transition: width 0.3s;
-      width: 0%;
-    }
-    .progress-text {
-      text-align: center;
-      font-size: 14px;
-      color: #aaa;
-      margin-bottom: 16px;
-    }
-    .btn {
-      width: 100%;
-      padding: 14px;
-      border: none;
-      border-radius: 10px;
-      font-size: 16px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: opacity 0.2s;
-      margin-top: 10px;
-    }
-    .btn-primary {
-      background: linear-gradient(135deg, #7b61ff, #a855f7);
-      color: #fff;
-    }
-    .btn-primary:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-    .btn-success {
-      background: #22c55e;
-      color: #fff;
-    }
-    .status {
-      text-align: center;
-      font-size: 14px;
-      color: #aaa;
-      margin-top: 12px;
-      min-height: 20px;
-    }
+    .header { text-align: center; margin-bottom: 20px; }
+    .header h1 { font-size: 22px; margin-bottom: 6px; }
+    .header p { color: #888; font-size: 14px; }
+    .progress { width: 100%; height: 8px; background: #2a2a40; border-radius: 4px; overflow: hidden; margin: 16px 0; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg,#7b61ff,#a855f7); border-radius: 4px; transition: width .3s; width: 0%; }
+    .progress-text { text-align: center; font-size: 14px; color: #aaa; margin-bottom: 16px; }
+    .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: 600; cursor: pointer; transition: opacity .2s; margin-top: 10px; }
+    .btn-primary { background: linear-gradient(135deg,#7b61ff,#a855f7); color: #fff; }
+    .btn-primary:disabled { opacity: .4; cursor: not-allowed; }
+    .btn-success { background: #22c55e; color: #fff; }
+    .status { text-align: center; font-size: 14px; color: #aaa; margin-top: 12px; min-height: 20px; }
     .hidden { display: none; }
   </style>
 </head>
@@ -100,89 +37,108 @@
   <div class="container">
     <div class="header">
       <h1>🎁 DirectUnlock</h1>
-      <p id="productName">Loading product...</p>
+      <p id="productName">Loading...</p>
     </div>
-
-    <div class="progress">
-      <div class="progress-fill" id="progressFill"></div>
-    </div>
+    <div class="progress"><div class="progress-fill" id="progressFill"></div></div>
     <div class="progress-text" id="progressText">0 / 5 ads completed</div>
-
-    <button class="btn btn-primary" id="startBtn" onclick="startAd()">▶️ Watch Ad 1</button>
-    <button class="btn btn-success hidden" id="doneBtn" onclick="goToFileBot()">✅ Get Your File</button>
-
+    <button class="btn btn-primary" id="startBtn" onclick="watchAd()">▶️ Watch Ad 1</button>
+    <button class="btn btn-success hidden" id="doneBtn" onclick="getFile()">✅ Get Your File</button>
     <div class="status" id="status"></div>
   </div>
 
   <script>
-    // ---- Config ----
     const TOTAL_ADS = 5;
-    const FILE_BOT_USERNAME = 'DirectDeliveryFileBot'; // change in .env later
-    const PRODUCT_ID = new URLSearchParams(window.location.search).get('product') || '';
-    const USER_ID = new URLSearchParams(window.location.search).get('uid') || '';
+    const params = new URLSearchParams(window.location.search);
+    const PRODUCT_ID = params.get('product') || '';
+    const SESSION_ID = params.get('session') || '';
 
-    let adsCompleted = 0;
-
-    // ---- Telegram WebApp ----
     const tg = window.Telegram.WebApp;
     tg.ready();
     tg.expand();
 
-    // ---- Load product name from API ----
-    fetch('/api/miniapp/products/' + PRODUCT_ID)
+    let adsCompleted = 0;
+
+    // ---- Load product name ----
+    fetch('/api/miniapp/products/' + encodeURIComponent(PRODUCT_ID))
       .then(r => r.json())
-      .then(data => {
-        if (data.success && data.product) {
-          document.getElementById('productName').textContent = data.product.name;
+      .then(d => { if (d.success && d.product) document.getElementById('productName').textContent = d.product.name; })
+      .catch(() => {});
+
+    // ---- Load current session state (resume if reopened) ----
+    fetch('/api/miniapp/session/' + encodeURIComponent(SESSION_ID))
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.session) {
+          adsCompleted = d.session.adsCompleted || 0;
+          updateUI();
+          if (d.session.status === 'completed') {
+            document.getElementById('startBtn').classList.add('hidden');
+            document.getElementById('doneBtn').classList.remove('hidden');
+            document.getElementById('status').textContent = '✅ Already unlocked';
+          }
         }
       })
       .catch(() => {});
 
-    // ---- Ad function ----
-    function startAd() {
+    function updateUI() {
+      const pct = (adsCompleted / TOTAL_ADS) * 100;
+      document.getElementById('progressFill').style.width = pct + '%';
+      document.getElementById('progressText').textContent = adsCompleted + ' / ' + TOTAL_ADS + ' ads completed';
+      if (adsCompleted >= TOTAL_ADS) {
+        document.getElementById('startBtn').classList.add('hidden');
+        document.getElementById('doneBtn').classList.remove('hidden');
+      } else {
+        document.getElementById('startBtn').textContent = '▶️ Watch Ad ' + (adsCompleted + 1);
+        document.getElementById('startBtn').disabled = false;
+      }
+    }
+
+    function watchAd() {
       const btn = document.getElementById('startBtn');
       const status = document.getElementById('status');
       btn.disabled = true;
       status.textContent = 'Loading ad...';
 
-      // Monetag SDK function — replace show_XXXX with your actual SDK function name
       if (typeof show_XXXX !== 'function') {
-        status.textContent = '❌ Ad SDK not loaded. Check zone ID.';
+        status.textContent = '❌ Ad SDK not loaded. Check zone ID in miniapp.html.';
         btn.disabled = false;
         return;
       }
 
-      show_XXXX({ ymid: USER_ID + '_ad_' + (adsCompleted + 1) })
+      show_XXXX({ ymid: SESSION_ID + '_ad_' + (adsCompleted + 1) })
         .then(() => {
+          fetch('/api/miniapp/ads/complete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: SESSION_ID, adIndex: adsCompleted + 1 })
+          }).catch(() => {});
           adsCompleted++;
-          updateProgress();
+          updateUI();
           status.textContent = '✅ Ad ' + adsCompleted + ' complete!';
-          if (adsCompleted >= TOTAL_ADS) {
-            btn.classList.add('hidden');
-            document.getElementById('doneBtn').classList.remove('hidden');
-          } else {
-            btn.textContent = '▶️ Watch Ad ' + (adsCompleted + 1);
-            btn.disabled = false;
-          }
         })
-        .catch((err) => {
+        .catch(err => {
           console.error('Ad error:', err);
           status.textContent = '⚠️ Ad failed. Try again.';
           btn.disabled = false;
         });
     }
 
-    function updateProgress() {
-      const pct = (adsCompleted / TOTAL_ADS) * 100;
-      document.getElementById('progressFill').style.width = pct + '%';
-      document.getElementById('progressText').textContent =
-        adsCompleted + ' / ' + TOTAL_ADS + ' ads completed';
+    function getFile() {
+      document.getElementById('status').textContent = 'Verifying...';
+      fetch('/api/miniapp/finalize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: SESSION_ID })
+      })
+        .then(r => r.json())
+        .then(d => {
+          if (d.success && d.fileBotUrl) tg.openTelegramLink(d.fileBotUrl);
+          else document.getElementById('status').textContent = '⚠️ ' + (d.error || 'Try again');
+        })
+        .catch(() => { document.getElementById('status').textContent = '⚠️ Network error'; });
     }
 
-    function goToFileBot() {
-      const url = 'https://t.me/' + FILE_BOT_USERNAME + '?start=' + PRODUCT_ID;
-      tg.openTelegramLink(url);
-    }
+    updateUI();
   </script>
 </body>
 </html>

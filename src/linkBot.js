@@ -1,6 +1,7 @@
 /**
  * DirectDelivery — Link Bot (@DirectDeliveryLinkBot)
- * Phase 4: Welcome + channel check + Mini App redirect
+ * Entry point from Showcase Download button.
+ * Checks required-join channels, then sends user to Mini App.
  */
 
 const { Telegraf, Markup } = require('telegraf');
@@ -9,17 +10,89 @@ const db = require('./database');
 
 const TOKEN = process.env.LINK_BOT_TOKEN;
 const UNLOCK_BOT_USERNAME = process.env.DIRECTUNLOCK_BOT_USERNAME || 'DirectUnlockOfficialBot';
-const TUTORIAL_URL = process.env.TUTORIAL_CHANNEL_URL || 'https://t.me/your_tutorial_channel';
+const UNLOCK_WEB_URL = (process.env.DIRECTUNLOCK_WEB_URL || '').replace(/\/$/, '');
+const TUTORIAL_URL = process.env.TUTORIAL_CHANNEL_URL || '';
 
 let bot = null;
 let started = false;
+const sessions = new Map(); // userId -> { productId }
+
+function getRequiredChannels() {
+  return db.getCollection('channels').filter(c => c.type === 'link' || c.type === 'both');
+}
+
+function channelJoinUrl(ch) {
+  if (ch.username) return 'https://t.me/' + ch.username;
+  const num = String(ch.chatId).replace(/^-100/, '');
+  return 'https://t.me/c/' + num;
+}
+
+async function checkJoined(ctx, channels) {
+  const notJoined = [];
+  for (const ch of channels) {
+    try {
+      const m = await ctx.telegram.getChatMember(ch.chatId, ctx.from.id);
+      if (!['member', 'administrator', 'creator'].includes(m.status)) {
+        notJoined.push(ch);
+      }
+    } catch (e) {
+      console.error('[linkBot] getChatMember error:', ch.chatId, e.message);
+      notJoined.push(ch); // treat as not joined on error
+    }
+  }
+  return notJoined;
+}
+
+function buildChannelMessage(notJoined, productName) {
+  const buttons = notJoined.map(ch => [
+    Markup.button.url('📢 Join ' + (ch.title || 'Channel'), channelJoinUrl(ch))
+  ]);
+  buttons.push([Markup.button.callback('🔄 Try Again', 'link_check_again')]);
+  if (TUTORIAL_URL) {
+    buttons.push([Markup.button.url('📺 How to Download?', TUTORIAL_URL)]);
+  }
+
+  const text =
+    '👋 Welcome to DirectDelivery!\n\n' +
+    '📦 Product: ' + productName + '\n\n' +
+    'To continue, join these channels first:\n' +
+    notJoined.map(ch => '• ' + (ch.title || ch.chatId)).join('\n') +
+    '\n\nAfter joining, tap Try Again.';
+
+  return { text, keyboard: Markup.inlineKeyboard(buttons) };
+}
+
+function buildUnlockButton(productId, userId) {
+  const url = UNLOCK_WEB_URL + '/miniapp?product=' + encodeURIComponent(productId) + '&uid=' + userId;
+  return {
+    text:
+      '✅ All channels joined!\n\n' +
+      '📦 ' + productId + '\n\n' +
+      'Click below to open the Unlock Mini App.\n' +
+      'You need to complete 5 ads to unlock your file.',
+    keyboard: Markup.inlineKeyboard([
+      [Markup.button.webApp('🎁 Open Unlock Mini App', url)]
+    ])
+  };
+}
+
+async function sendUnlockButton(ctx, product) {
+  const url = UNLOCK_WEB_URL + '/miniapp?product=' + encodeURIComponent(product.id) + '&uid=' + ctx.from.id;
+  return ctx.reply(
+    '✅ All channels joined!\n\n' +
+    '📦 Product: ' + product.name + '\n\n' +
+    'Click below to open the Unlock Mini App.\n' +
+    'You need to complete 5 ads to unlock your file.',
+    Markup.inlineKeyboard([[Markup.button.webApp('🎁 Open Unlock Mini App', url)]])
+  );
+}
 
 function buildBot() {
   const b = new Telegraf(TOKEN);
 
   // ---- /start ----
   b.start(async (ctx) => {
-    const payload = ctx.startPayload; // prod_xxx from deep link
+    const payload = ctx.startPayload;
 
     if (!payload || !payload.startsWith('prod_')) {
       return ctx.reply(
@@ -30,75 +103,57 @@ function buildBot() {
 
     const product = db.findOne('products', p => p.id === payload);
     if (!product) {
-      return ctx.reply('❌ Product not found. It may have been removed.');
+      return ctx.reply('❌ Product not found or removed.');
     }
 
-    // Store productId in session (simple in-memory Map)
-    userSessions.set(ctx.from.id, { productId: product.id, productName: product.name });
+    sessions.set(ctx.from.id, { productId: product.id });
 
-    // Check channel membership
-    const requiredChannels = db.getCollection('channels').filter(c => c.type === 'link' || c.type === 'both');
-    if (requiredChannels.length === 0) {
-      // No channels required — go straight to Mini App
-      return sendMiniAppButton(ctx, product);
+    const required = getRequiredChannels();
+    if (required.length === 0) {
+      return sendUnlockButton(ctx, product);
     }
 
-    await sendChannelCheck(ctx, product, requiredChannels);
+    const notJoined = await checkJoined(ctx, required);
+    if (notJoined.length === 0) {
+      return sendUnlockButton(ctx, product);
+    }
+
+    const msg = buildChannelMessage(notJoined, product.name);
+    return ctx.reply(msg.text, msg.keyboard);
   });
 
-  // ---- Try Again callback ----
+  // ---- Try Again ----
   b.action('link_check_again', async (ctx) => {
-    await ctx.answerCbQuery();
-    const session = userSessions.get(ctx.from.id);
-    if (!session) return ctx.reply('Session expired. Please click Download again.');
+    await ctx.answerCbQuery('Checking...');
+    const sess = sessions.get(ctx.from.id);
+    if (!sess) return ctx.reply('Session expired. Please tap Download again.');
 
-    const product = db.findOne('products', p => p.id === session.productId);
-    if (!product) return ctx.reply('Product not found.');
+    const product = db.findOne('products', p => p.id === sess.productId);
+    if (!product) return ctx.reply('❌ Product not found.');
 
-    const requiredChannels = db.getCollection('channels').filter(c => c.type === 'link');
-    const notJoined = [];
-
-    for (const ch of requiredChannels) {
-      try {
-        const member = await ctx.telegram.getChatMember(ch.chatId, ctx.from.id);
-        if (!['member', 'administrator', 'creator'].includes(member.status)) {
-          notJoined.push(ch);
-        }
-      } catch (err) {
-        console.error('[linkBot] check error:', err.message);
-        notJoined.push(ch);
-      }
-    }
+    const required = getRequiredChannels();
+    const notJoined = await checkJoined(ctx, required);
 
     if (notJoined.length === 0) {
       await ctx.deleteMessage().catch(() => {});
-      return sendMiniAppButton(ctx, product);
+      return sendUnlockButton(ctx, product);
     }
 
-    const channelButtons = notJoined.map(ch => [
-      Markup.button.url('📢 Join ' + (ch.title || 'Channel'), 'https://t.me/' + (ch.username || 'c/' + String(ch.chatId).replace('-100', '')))
-    ]);
-    channelButtons.push([Markup.button.callback('🔄 Try Again', 'link_check_again')]);
-    channelButtons.push([Markup.button.url('📺 How to Download?', TUTORIAL_URL)]);
-
-    await ctx.editMessageText(
-      '⚠️ You still need to join these channels:\n\n' +
-      notJoined.map(ch => '• ' + (ch.title || ch.chatId)).join('\n') +
-      '\n\nJoin them, then click Try Again.',
-      Markup.inlineKeyboard(channelButtons)
-    );
+    const msg = buildChannelMessage(notJoined, product.name);
+    return ctx.editMessageText(msg.text, msg.keyboard).catch(() => ctx.reply(msg.text, msg.keyboard));
   });
 
   // ---- Tutorial ----
   b.action('link_tutorial', async (ctx) => {
     await ctx.answerCbQuery();
-    return ctx.reply('📺 How to Download video:\n' + TUTORIAL_URL);
+    if (!TUTORIAL_URL) return ctx.reply('Tutorial link not configured.');
+    return ctx.reply('📺 How to Download:\n' + TUTORIAL_URL);
   });
 
-  // ---- Catch-all ----
+  // ---- Fallback ----
   b.on('text', (ctx) => {
-    if (ctx.message.text.startsWith('/')) return;
-    return ctx.reply('Please use the buttons above, or click Download from a product post.');
+    if (ctx.message.text && ctx.message.text.startsWith('/')) return;
+    return ctx.reply('Please use the buttons above, or tap Download from a product post.');
   });
 
   b.catch((err, ctx) => {
@@ -109,82 +164,22 @@ function buildBot() {
   return b;
 }
 
-// ---- In-memory session store ----
-const userSessions = new Map();
-
-// ---- Send channel check message ----
-async function sendChannelCheck(ctx, product, requiredChannels) {
-  const notJoined = [];
-
-  for (const ch of requiredChannels) {
-    try {
-      const member = await ctx.telegram.getChatMember(ch.chatId, ctx.from.id);
-      if (!['member', 'administrator', 'creator'].includes(member.status)) {
-        notJoined.push(ch);
-      }
-    } catch (err) {
-      console.error('[linkBot] getChatMember error:', err.message);
-      notJoined.push(ch);
-    }
-  }
-
-  if (notJoined.length === 0) {
-    return sendMiniAppButton(ctx, product);
-  }
-
-  const channelButtons = notJoined.map(ch => [
-    Markup.button.url('📢 Join ' + (ch.title || 'Channel'), 'https://t.me/' + (ch.username || 'c/' + String(ch.chatId).replace('-100', '')))
-  ]);
-  channelButtons.push([Markup.button.callback('🔄 Try Again', 'link_check_again')]);
-  channelButtons.push([Markup.button.url('📺 How to Download?', TUTORIAL_URL)]);
-
-  return ctx.reply(
-    '👋 Welcome!\n\n' +
-    '📦 Product: ' + product.name + '\n\n' +
-    'To continue, join these channels first:\n' +
-    notJoined.map(ch => '• ' + (ch.title || ch.chatId)).join('\n') +
-    '\n\nAfter joining, click Try Again.',
-    Markup.inlineKeyboard(channelButtons)
-  );
-}
-
-// ---- Send Mini App button ----
-function sendMiniAppButton(ctx, product) {
-  const miniAppUrl = 'https://t.me/' + UNLOCK_BOT_USERNAME + '?start=' + product.id;
-  return ctx.reply(
-    '✅ All channels joined!\n\n' +
-    '📦 ' + product.name + '\n\n' +
-    'Click below to open the Unlock Mini App (5 ads to complete):',
-    Markup.inlineKeyboard([
-      [Markup.button.url('🎁 Open Unlock Mini App', miniAppUrl)]
-    ])
-  );
-}
-
-// ---- Public API ----
 function start() {
-  if (!TOKEN) {
-    console.warn('[linkBot] LINK_BOT_TOKEN missing — disabled');
-    return false;
-  }
+  if (!TOKEN) { console.warn('[linkBot] LINK_BOT_TOKEN missing — disabled'); return false; }
   if (started) return true;
   try {
     bot = buildBot();
     launchWithRetry(bot, 'linkBot');
     started = true;
-    console.log('[linkBot] ✅ Started. UNLOCK_BOT=' + UNLOCK_BOT_USERNAME);
+    console.log('[linkBot] ✅ Started. UNLOCK_BOT=' + UNLOCK_BOT_USERNAME + ' | WEB=' + UNLOCK_WEB_URL);
     return true;
   } catch (err) {
     console.error('[linkBot] Launch failed:', err.message);
     return false;
   }
 }
-
 function stop() {
-  if (bot && started) {
-    try { bot.stop('shutdown'); } catch (e) {}
-    started = false;
-  }
+  if (bot && started) { try { bot.stop('shutdown'); } catch (e) {} started = false; }
 }
 
 module.exports = { start, stop, isEnabled: () => !!TOKEN };
